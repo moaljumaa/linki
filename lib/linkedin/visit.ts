@@ -1,4 +1,15 @@
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
+
+/**
+ * The visited person's own intro/top card. The name heading is the first
+ * heading in <main>: an <h1> until Dec 2026, an <h2> since. The top card is
+ * the innermost section around it — an outer wrapper section also holds the
+ * activity feed.
+ */
+export function profileTopCard(page: Page): Locator {
+  const nameHeading = page.locator("main").locator("h1, h2").first();
+  return nameHeading.locator("xpath=ancestor::section[1]");
+}
 
 /**
  * Visits a LinkedIn profile page. This registers as a profile view on LinkedIn.
@@ -20,7 +31,7 @@ import type { Page } from "playwright";
  * and stored that stranger's messaging URN, causing messages to go to the
  * wrong person entirely (incident: Jul 2026, see CLAUDE.md/memory). The top
  * card is identified structurally as the section containing the page's own
- * <h1> name heading, which is robust to LinkedIn's class-name hashing.
+ * name heading, which is robust to LinkedIn's class-name hashing.
  *
  * Falls back to the old text-scrape (/\b1st\b/ within that same top card)
  * when the link isn't found, in case the current account's profile layout
@@ -34,7 +45,7 @@ export async function visitProfile(page: Page, linkedinUrl: string): Promise<{ i
   await page.goto(linkedinUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
   await page.waitForTimeout(3000 + Math.random() * 2000);
 
-  const topCard = page.locator("main section").filter({ has: page.locator("h1") }).first();
+  const topCard = profileTopCard(page);
 
   const messageLink = topCard.locator('a[href*="/messaging/compose"]').first();
   const messageHref = (await messageLink.count()) > 0 ? await messageLink.getAttribute("href").catch(() => null) : null;
