@@ -277,6 +277,9 @@ const PENDING_TTL_MS = 10 * 60_000;
 const PIN_SELECTOR =
   "input[name='pin'], #input__email_verification_pin, input[autocomplete='one-time-code']:visible, input[type='tel']:visible";
 
+// CAPTCHA (Arkose / FunCaptcha) — cannot be solved headlessly
+const CAPTCHA_SELECTOR = "iframe[src*='arkoselabs'], iframe[title*='captcha'], #captcha-internal";
+
 async function clearPendingLogin(accountId: string): Promise<void> {
   const p = pendingLogins.get(accountId);
   if (p) {
@@ -351,8 +354,7 @@ async function classifyLoginState(page: Page): Promise<LoginResult> {
     }
 
     if (/checkpoint\/challenge/.test(url)) {
-      // CAPTCHA (Arkose / FunCaptcha) — cannot be solved headlessly
-      const cap = page.locator("iframe[src*='arkoselabs'], iframe[title*='captcha'], #captcha-internal");
+      const cap = page.locator(CAPTCHA_SELECTOR);
       if ((await cap.count().catch(() => 0)) > 0) {
         return {
           status: "challenge",
@@ -362,6 +364,20 @@ async function classifyLoginState(page: Page): Promise<LoginResult> {
       }
       // Device/app approval: a settled checkpoint with no code input and no captcha
       if (Date.now() - start > 4_000) {
+        return {
+          status: "challenge",
+          kind: "app",
+          message: "LinkedIn sent a sign-in request to your LinkedIn mobile app. Approve it there, then click Continue.",
+        };
+      }
+    }
+
+    // Device/app approval rendered in place: LinkedIn swaps the credentials form for the
+    // "check your LinkedIn app" prompt but keeps the URL on /login/ (seen from a residential IP).
+    if (/linkedin\.com\/login\/?(\?|$)/.test(url) && Date.now() - start > 4_000) {
+      const passwordFields = await page.locator("input[type='password']:visible").count().catch(() => 1);
+      const captchas = await page.locator(CAPTCHA_SELECTOR).count().catch(() => 1);
+      if (passwordFields === 0 && captchas === 0) {
         return {
           status: "challenge",
           kind: "app",
@@ -388,6 +404,13 @@ async function classifyLoginState(page: Page): Promise<LoginResult> {
     };
   }
   return { status: "error", message: `Login did not complete. Current page: ${page.url()}` };
+}
+
+/** Title and visible text of the page, for the log line of a login that did not complete. */
+async function describePage(page: Page): Promise<string> {
+  const title = await page.title().catch(() => "");
+  const text = await page.evaluate(() => document.body.innerText).catch(() => "");
+  return `Title: ${title} Text: ${text.replace(/\s+/g, " ").slice(0, 800)}`;
 }
 
 export async function startHeadlessLogin(
@@ -417,6 +440,9 @@ export async function startHeadlessLogin(
 
     const result = await classifyLoginState(page);
     console.log(`[login] start account=${accountId} -> ${result.status}${"kind" in result ? "/" + result.kind : ""} url=${page.url()}`);
+    if (result.status === "error") {
+      console.error(`[login] start did not complete. ${await describePage(page)}`);
+    }
     if (result.status === "authenticated") {
       await persistLogin(accountId, ctx, page);
       await ctx.close();
