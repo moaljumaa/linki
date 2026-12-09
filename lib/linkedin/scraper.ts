@@ -379,16 +379,29 @@ export async function scrapeSavedSearch(
   const page = await ctx.newPage();
   let knownTotal = 0;
 
+  // Where LinkedIn redirected the current load — logged when the load yields no data.
+  let redirects: string[] = [];
+
   const waitForIntercept = async (url: string, waitMs: number): Promise<FlatResponse | null> => {
     let intercepted: FlatResponse | null = null;
+    redirects = [];
     page.removeAllListeners("response");
     page.on("response", async (response) => {
+      const status = response.status();
+      if (response.request().isNavigationRequest() && status >= 300 && status < 400) {
+        redirects.push(`${status} ${response.headers()["location"] ?? response.url()}`);
+      }
       if (intercepted) return;
-      if (response.url().includes("salesApiLeadSearch") && response.status() === 200) {
+      if (response.url().includes("salesApiLeadSearch") && status === 200) {
         try { intercepted = await response.json() as FlatResponse; } catch { /* ignore */ }
       }
     });
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
+    try {
+      await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
+    } catch (err) {
+      console.error(`[scraper:saved-search] load failed. Redirects: ${redirects.join(" -> ") || "none"}`);
+      throw err;
+    }
     await page.waitForTimeout(waitMs);
     return intercepted;
   };
@@ -396,6 +409,9 @@ export async function scrapeSavedSearch(
   // First page of the window
   const firstData = await waitForIntercept(buildUrl(startPage), 15000);
   if (!firstData) {
+    console.error(
+      `[scraper:saved-search] no intercept after 15s. Final URL: ${page.url()} Title: ${await page.title()} Redirects: ${redirects.join(" -> ") || "none"}`
+    );
     await page.close();
     throw new Error("No data intercepted from saved search — session may need re-authentication");
   }
