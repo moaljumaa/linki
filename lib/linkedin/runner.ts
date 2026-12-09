@@ -1227,16 +1227,22 @@ async function tick(db: ReturnType<typeof getDb>): Promise<void> {
       // rows for visit-first workflows, so this gate never saw today's already-
       // enrolled tracks and re-enrolled the same account far past its daily budget
       // every tick (root cause of the Aug 2026 mass-visit ban incident).
-      const scheduledToday = (db.prepare(
+      //
+      // Count every enrolled track still waiting for its first step, whatever day it
+      // is scheduled for. Counting only tracks scheduled for today let the gate
+      // reopen as soon as the execution cap pushed them to tomorrow ("Daily limit
+      // reached — rescheduled"): they dropped out of the count and the next tick
+      // enrolled another batch, until the whole run was in progress.
+      const awaitingFirstStep = (db.prepare(
         `SELECT COUNT(*) as c FROM run_profile_tracks rt
          JOIN run_profiles rp ON rp.id = rt.run_profile_id
          JOIN runs r ON r.id = rp.run_id
          JOIN workflow_steps ws ON ws.workflow_id = r.workflow_id AND ws.track = 'linkedin' AND ws.step_order = 1
          WHERE r.account_id = ? AND rt.track = 'linkedin' AND rt.state = 'in_progress'
          AND ws.step_type = ?
-         AND date(datetime(rt.next_step_at)) = date('now')`
+         AND rt.current_step = 0 AND rt.last_step_at IS NULL`
       ).get(run.account_id, firstStepType) as { c: number }).c;
-      slotsRemaining.set(run.account_id, Math.max(0, actionsLeft - scheduledToday));
+      slotsRemaining.set(run.account_id, Math.max(0, actionsLeft - awaitingFirstStep));
     }
     const slotsLeft = slotsRemaining.get(run.account_id)!;
     if (slotsLeft > 0) {
