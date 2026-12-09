@@ -1,4 +1,5 @@
 import type { Page } from "playwright";
+import { profileTopCard } from "./visit";
 
 export class WeeklyLimitError extends Error {}
 export class AlreadyConnectedError extends Error {}
@@ -27,9 +28,9 @@ export async function sendConnectionRequest(page: Page, linkedinUrl: string): Pr
   // which skipped the real invite AND (via the message step that follows) sent
   // a message to a random unrelated 1st-degree connection instead of the
   // target — see CLAUDE.md / memory for the Jul 2026 incident. The top card is
-  // identified structurally as the section containing the page's own <h1> name
-  // heading, robust to class-name hashing. Mirrors the same fix in visit.ts.
-  const topCard = page.locator("main section").filter({ has: page.locator("h1") }).first();
+  // identified structurally as the section containing the page's own name
+  // heading, robust to class-name hashing — see profileTopCard in visit.ts.
+  const topCard = profileTopCard(page);
   const hasMessageLink = await topCard.locator('a[href*="/messaging/compose"]').first().count() > 0;
   if (hasMessageLink) throw new AlreadyConnectedError("Already connected");
   const pageText = await topCard.innerText().catch(() => "");
